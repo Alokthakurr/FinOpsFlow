@@ -1,4 +1,4 @@
-
+"""
 Schema definitions for raw AWS CUR and Azure Billing CSV ingestion.
 """
 
