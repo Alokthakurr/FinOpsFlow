@@ -1,14 +1,3 @@
-from ingestion.schema import (
-    AWS_CUR_REQUIRED_COLUMNS,
-    AZURE_BILLING_REQUIRED_COLUMNS,
-    AWS_DTYPE_MAP,
-    AZURE_DTYPE_MAP,
-)
-
-from pathlib import Path
-import pandas as pd
-
-
 def ingest_csv_to_parquet(
     input_csv: str | Path,
     output_parquet: str | Path,
@@ -19,15 +8,25 @@ def ingest_csv_to_parquet(
     """Validate required columns, parse dates, deduplicate rows, and write Parquet."""
     src = Path(input_csv)
     dst = Path(output_parquet)
-    dst.parent.mkdir(parents=True, exist_ok=True)
+    if not src.exists():
+        raise FileNotFoundError(f"Input CSV not found: {src}")
 
+    dst.parent.mkdir(parents=True, exist_ok=True)
     df = pd.read_csv(src)
+    if df.empty:
+        raise ValueError(f"Input CSV is empty: {src}")
+
     missing = [col for col in required_columns if col not in df.columns]
     if missing:
         raise ValueError(f"Missing required columns in {src}: {missing}")
 
+    before_dedup = len(df)
     df = df[required_columns].drop_duplicates().copy()
     df[date_column] = pd.to_datetime(df[date_column], utc=True, errors="coerce")
+
+    invalid_dates = int(df[date_column].isna().sum())
+    if invalid_dates > 0:
+        print(f"Warning: {invalid_dates} invalid/unparsed dates in {date_column} ({src})")
 
     for col, dtype in dtype_map.items():
         if col in df.columns and col != date_column:
@@ -35,22 +34,7 @@ def ingest_csv_to_parquet(
                 df[col] = df[col].astype(dtype, errors="ignore")
 
     df.to_parquet(dst, index=False)
-    print(f"Wrote Parquet: {dst} ({len(df):,} rows)")
+    print(
+        f"Wrote Parquet: {dst} ({len(df):,} rows from {before_dedup:,} raw rows)"
+    )
     return dst
-
-
-if __name__ == "__main__":
-    ingest_csv_to_parquet(
-        "data/raw/aws_cur_sample.csv",
-        "data/processed/aws_cur.parquet",
-        AWS_CUR_REQUIRED_COLUMNS,
-        AWS_DTYPE_MAP,
-        "lineItem/UsageStartDate",
-    )
-    ingest_csv_to_parquet(
-        "data/raw/azure_billing_sample.csv",
-        "data/processed/azure_billing.parquet",
-        AZURE_BILLING_REQUIRED_COLUMNS,
-        AZURE_DTYPE_MAP,
-        "UsageDateTime",
-    )
